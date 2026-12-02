@@ -2,6 +2,7 @@ package oid4vp
 
 import (
 	"context"
+	"errors"
 
 	"goa.design/clue/log"
 )
@@ -30,6 +31,11 @@ func ConfigurePresentationAuditRecorder(recorder PresentationAuditRecorder) {
 
 // RecordPresentationAudit writes a presentation outcome to the audit trail when configured.
 func RecordPresentationAudit(ctx context.Context, evt PresentationAuditEvent) {
+	if !evt.Success {
+		// The log store shows a rejected login too. No DID fields: the log store has a retention, the audit trail holds the actor.
+		log.Errorf(ctx, errors.New(evt.ErrorMessage), "oid4vp presentation rejected: state=%s", evt.PresentationState)
+	}
+
 	if presentationAuditRecorder == nil {
 		return
 	}
