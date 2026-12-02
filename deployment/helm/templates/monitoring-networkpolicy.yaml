@@ -1,0 +1,38 @@
+{{- if and .Values.monitoring.enabled .Values.networkPolicy.enabled }}
+{{- $rel := .Release.Name }}
+{{- $extra := .Values.networkPolicy.extraFrom }}
+{{- $grafana := dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "grafana" "app.kubernetes.io/instance" $rel)) }}
+{{- $prometheus := dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "prometheus")) }}
+{{- /* The Prometheus pod has the instance label of the operator, not of the release. */}}
+{{- $policies := list
+  (dict "name" "grafana" "labels" (dict "app.kubernetes.io/name" "grafana" "app.kubernetes.io/instance" $rel) "port" 3000 "from" (list $prometheus))
+  (dict "name" "prometheus" "labels" (dict "app.kubernetes.io/name" "prometheus") "port" 9090 "from" (list $grafana))
+  (dict "name" "kube-state-metrics" "labels" (dict "app.kubernetes.io/name" "kube-state-metrics" "app.kubernetes.io/instance" $rel) "port" 8080 "from" (list $prometheus))
+}}
+# The pods of the monitoring stack admit only each other (DCS-NFR-SEC-14).
+# Grafana and Prometheus have no ingress: an operator reads them with
+# kubectl port-forward, which enters the pod through the kubelet and which a
+# NetworkPolicy does not block.
+{{- range $i, $p := $policies }}
+{{- if $i }}
+---
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "digital-contracting-service.fullname" $ }}-monitoring-{{ $p.name }}
+  labels:
+    {{- include "digital-contracting-service.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $p.labels | nindent 6 }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - ports:
+        - port: {{ $p.port }}
+          protocol: TCP
+      from:
+        {{- toYaml (concat $p.from $extra) | nindent 8 }}
+{{- end }}
+{{- end }}

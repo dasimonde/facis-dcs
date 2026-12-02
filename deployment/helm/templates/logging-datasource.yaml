@@ -20,10 +20,14 @@ data:
         url: https://{{ .Release.Name }}-loki.{{ .Release.Namespace }}.svc:3100
         jsonData:
           tlsAuthWithCACert: true
+          # Loki runs no ruler: Grafana does not ask it for alert rules.
+          manageAlerts: false
         secureJsonData:
           tlsCACert: |
             {{- (include "digital-contracting-service.internalCA" . | fromJson).Cert | nindent 12 }}
         {{- else }}
         url: http://{{ .Release.Name }}-loki.{{ .Release.Namespace }}.svc:3100
+        jsonData:
+          manageAlerts: false
         {{- end }}
 {{- end }}

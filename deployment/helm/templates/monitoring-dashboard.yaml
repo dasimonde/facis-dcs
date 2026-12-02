@@ -1,0 +1,101 @@
+{{- if .Values.monitoring.enabled }}
+{{- $ns := .Release.Namespace }}
+{{- /* Probes and the long-lived event stream hide the application traffic. */}}
+{{- $req := printf "namespace=\\\"%s\\\", path!~\\\"/livez|/readyz\\\"" $ns }}
+{{- $dur := printf "namespace=\\\"%s\\\", path!~\\\"/livez|/readyz|/api/contract/events\\\"" $ns }}
+{{- $prom := `{ "type": "prometheus", "uid": "prometheus" }` }}
+{{- /* Grafana derives this id from the data source name "Loki" (templates/logging-datasource.yaml). */}}
+{{- $loki := `{ "type": "loki", "uid": "P8E80F9AEF21F6940" }` }}
+# Grafana dashboard of the DCS (DCS-FR-UC-09-2). The Grafana of the monitoring
+# stack loads ConfigMaps with this label from its namespace.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "digital-contracting-service.fullname" . }}-dashboard
+  labels:
+    {{- include "digital-contracting-service.labels" . | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  dcs-health.json: |
+    {
+      "uid": "dcs-health",
+      "title": "DCS Health",
+      "schemaVersion": 39,
+      "time": { "from": "now-1h", "to": "now" },
+      "refresh": "30s",
+      "panels": [
+        {
+          "id": 1, "type": "stat", "title": "Backend up",
+          "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+          "datasource": {{ $prom }},
+          "targets": [ { "expr": "min(up{namespace=\"{{ $ns }}\", service=\"{{ include "digital-contracting-service.metricsServiceName" . }}\"})" } ],
+          "fieldConfig": { "defaults": { "mappings": [ { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } } ] } }
+        },
+        {
+          "id": 2, "type": "stat", "title": "Server error ratio (5m)",
+          "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+          "datasource": {{ $prom }},
+          "targets": [ { "expr": "sum(rate(http_requests_total{ {{- $req -}} , status=~\"5..\"}[5m])) / sum(rate(http_requests_total{ {{- $req -}} }[5m]))" } ],
+          "fieldConfig": { "defaults": { "unit": "percentunit", "noValue": "0" } }
+        },
+        {
+          "id": 3, "type": "stat", "title": "Denied requests 401/403 per second (5m)",
+          "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
+          "datasource": {{ $prom }},
+          "targets": [ { "expr": "sum(rate(http_requests_total{ {{- $req -}} , status=~\"401|403\"}[5m]))" } ],
+          "fieldConfig": { "defaults": { "unit": "reqps", "noValue": "0" } }
+        },
+        {
+          "id": 4, "type": "stat", "title": "Restarts (1h)",
+          "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
+          "datasource": {{ $prom }},
+          "targets": [ { "expr": "sum(increase(kube_pod_container_status_restarts_total{namespace=\"{{ $ns }}\"}[1h]))" } ],
+          "fieldConfig": { "defaults": { "noValue": "0" } }
+        },
+        {
+          "id": 5, "type": "timeseries", "title": "Requests per second by status",
+          "gridPos": { "h": 9, "w": 12, "x": 0, "y": 6 },
+          "datasource": {{ $prom }},
+          "targets": [ { "expr": "sum by (status) (rate(http_requests_total{ {{- $req -}} }[5m]))", "legendFormat": "{{ "{{status}}" }}" } ],
+          "fieldConfig": { "defaults": { "unit": "reqps" } }
+        },
+        {
+          "id": 6, "type": "timeseries", "title": "Response time p95 (without event stream)",
+          "gridPos": { "h": 9, "w": 12, "x": 12, "y": 6 },
+          "datasource": {{ $prom }},
+          "targets": [ { "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{ {{- $dur -}} }[5m])))", "legendFormat": "p95" } ],
+          "fieldConfig": { "defaults": { "unit": "s" } }
+        },
+        {
+          "id": 7, "type": "table", "title": "Requests by route (selected time range)",
+          "gridPos": { "h": 10, "w": 24, "x": 0, "y": 15 },
+          "datasource": {{ $prom }},
+          "targets": [ { "expr": "sort_desc(sum by (method, path, status) (round(increase(http_requests_total{ {{- $req -}} }[$__range]))) > 0)", "instant": true, "format": "table" } ],
+          "transformations": [ { "id": "organize", "options": { "excludeByName": { "Time": true }, "renameByName": { "Value": "requests" } } } ]
+        },
+        {
+          "id": 8, "type": "stat", "title": "Firing alerts",
+          "gridPos": { "h": 6, "w": 6, "x": 0, "y": 25 },
+          "datasource": {{ $prom }},
+          "targets": [ { "expr": "count(ALERTS{namespace=\"{{ $ns }}\", alertstate=\"firing\"}) or vector(0)" } ],
+          "fieldConfig": { "defaults": { "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "red", "value": 1 } ] } } }
+        }
+        {{- if .Values.logging.enabled }},
+        {
+          "id": 10, "type": "timeseries", "title": "Log lines by severity",
+          "gridPos": { "h": 6, "w": 18, "x": 6, "y": 25 },
+          "datasource": {{ $loki }},
+          "targets": [ { "expr": "sum by (detected_level) (count_over_time({namespace=\"{{ $ns }}\"}[$__interval]))", "legendFormat": "{{ "{{detected_level}}" }}" } ],
+          "fieldConfig": { "defaults": { "custom": { "drawStyle": "bars", "stacking": { "mode": "normal" } } } }
+        },
+        {
+          "id": 9, "type": "logs", "title": "Error log lines",
+          "gridPos": { "h": 12, "w": 24, "x": 0, "y": 31 },
+          "datasource": {{ $loki }},
+          "targets": [ { "expr": "{namespace=\"{{ $ns }}\"} | detected_level=\"error\"" } ],
+          "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending" }
+        }
+        {{- end }}
+      ]
+    }
+{{- end }}

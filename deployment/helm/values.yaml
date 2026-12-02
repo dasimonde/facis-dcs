@@ -820,11 +820,38 @@ ipfs:
 # ---- Optional monitoring stack (Prometheus, Grafana, Alertmanager) ----------------
 # monitoring.enabled co-deploys kube-prometheus-stack. Its values go under the
 # kube-prometheus-stack key; top-level grafana/prometheus keys do not reach it.
+# The stack has no ingress. Read Grafana with
+#   kubectl port-forward svc/<release>-grafana 3000:80
+# The chart adds the dashboard "DCS Health" (templates/monitoring-dashboard.yaml).
+# helm upgrade does not install CRDs: on a release that was installed without
+# the stack, apply the Prometheus Operator CRDs first (deployment/README.md, "Metrics").
 monitoring:
   enabled: false
 
 kube-prometheus-stack:
+  # The stack monitors the DCS, not the cluster: no node exporter (host
+  # network and host PID), no scrape of the control plane, no rules and
+  # dashboards for them. kube-state-metrics stays: alert rules read its series.
+  nodeExporter:
+    enabled: false
+  kubeApiServer:
+    enabled: false
+  kubelet:
+    enabled: false
+  kubeControllerManager:
+    enabled: false
+  coreDns:
+    enabled: false
+  kubeEtcd:
+    enabled: false
+  kubeScheduler:
+    enabled: false
+  kubeProxy:
+    enabled: false
+  defaultRules:
+    create: false
   grafana:
+    defaultDashboardsEnabled: false
     # No adminPassword (DCS-NFR-SEC-12): the grafana chart generates a random
     # one on install and keeps it in the <release>-grafana Secret on upgrade.
     #   kubectl get secret <release>-grafana -o jsonpath='{.data.admin-password}' | base64 -d
